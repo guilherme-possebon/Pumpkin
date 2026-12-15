@@ -107,9 +107,14 @@ impl LevelTime {
     #[must_use]
     pub fn for_dimension(dimension: &Dimension, level_data: &LevelData) -> Self {
         let mut level_time = Self::new();
-        if *dimension == Dimension::OVERWORLD {
-            level_time.load_from(level_data.day_time, 0);
-        }
+        // Vanilla keeps one game time for the whole server (`Time` in level.dat), so every
+        // dimension resumes from it instead of restarting at 0.
+        let time_of_day = if *dimension == Dimension::OVERWORLD {
+            level_data.day_time
+        } else {
+            0
+        };
+        level_time.load_from(time_of_day, level_data.time);
         level_time
     }
 
@@ -219,6 +224,19 @@ impl LevelTime {
 mod tests {
     use super::*;
     use crate::world::time::ClockInstance;
+
+    #[test]
+    fn every_dimension_resumes_the_saved_game_time() {
+        let mut level_data =
+            pumpkin_world::world_info::LevelData::default(pumpkin_util::world_seed::Seed(0));
+        level_data.day_time = 30_000;
+        level_data.time = 123_456;
+        let overworld = LevelTime::for_dimension(&Dimension::OVERWORLD, &level_data);
+        assert_eq!(overworld.world_age, 123_456);
+        assert_eq!(overworld.time_of_day, 30_000);
+        let nether = LevelTime::for_dimension(&Dimension::THE_NETHER, &level_data);
+        assert_eq!(nether.world_age, 123_456);
+    }
 
     #[test]
     fn clock_instance_ticking() {

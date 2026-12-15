@@ -82,13 +82,8 @@ impl Behavior for WorkAtPoi {
         if let Some(use_workstation) = self.use_workstation {
             use_workstation(tick, villager);
         }
-        let day = tick
-            .world
-            .level_time
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .query_day();
-        if villager.should_restock(tick.time, day) {
+        let day_time = tick.world.get_time_of_day();
+        if villager.should_restock(tick.time, day_time) {
             villager.restock(tick.time);
         }
     }

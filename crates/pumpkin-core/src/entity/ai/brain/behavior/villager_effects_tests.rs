@@ -634,3 +634,82 @@ async fn villager_birth_veto_releases_bed_and_keeps_parent_cooldown() -> TestRes
     server.shutdown().await;
     Ok(())
 }
+
+fn toolsmith_at_work(world: &Arc<World>) -> Arc<VillagerEntity> {
+    prepare_world(world);
+    let body = villager(world, 7, 8);
+    let pos = BlockPos::new(8, 64, 8);
+    world.set_block_state(
+        &pos,
+        Block::SMITHING_TABLE.default_state.id,
+        BlockFlags::empty(),
+    );
+    lock(&world.portal_poi).add(pos, "minecraft:toolsmith");
+    body.set_villager_data(VillagerData::new(
+        VillagerType::Plains,
+        VillagerProfession::Toolsmith,
+        1,
+    ));
+    body.add_trades(VillagerProfession::Toolsmith, 1);
+    body.get_mob_entity().refresh_brain(body.as_ref());
+    body.get_mob_entity().with_brain(body.as_ref(), |brain| {
+        brain.set(types::JOB_SITE, GlobalPos::new(&Dimension::OVERWORLD, pos));
+    });
+    body
+}
+
+/// Uses up every trade at 1000 and runs the day; returns the time of day the trades came back.
+fn run_day_after_trading(world: &World, body: &VillagerEntity, age: &mut i64) -> Option<i64> {
+    for offer in lock(&body.offers).iter_mut() {
+        offer.uses = offer.max_uses;
+    }
+    let mut restored_at = None;
+    for _ in 0..11_000 {
+        *age += 1;
+        let time_of_day = {
+            let mut level_time = lock(&world.level_time);
+            level_time.time_of_day += 1;
+            level_time.time_of_day
+        };
+        tick(world, body, *age);
+        if restored_at.is_none() && lock(&body.offers).iter().all(|offer| offer.uses == 0) {
+            restored_at = Some(time_of_day % 24_000);
+        }
+    }
+    restored_at
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn villager_restocks_at_its_workstation_every_morning() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let body = toolsmith_at_work(&world);
+    let mut age = 100;
+    let mut restored = Vec::new();
+    for day in 1..4 {
+        // Skip the night like sleeping players do: the time of day jumps, the game time does not.
+        lock(&world.level_time).time_of_day = day * 24_000 + 1000;
+        restored.push(run_day_after_trading(&world, &body, &mut age));
+    }
+    server.shutdown().await;
+    assert!(restored.iter().all(Option::is_some), "{restored:?}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn villager_restocks_after_the_game_time_went_back() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let body = toolsmith_at_work(&world);
+    // Saved by an earlier run whose game time had gone further than this one's.
+    body.last_restock_time.store(200_000, Relaxed);
+    body.restocks_today.store(2, Relaxed);
+    lock(&world.level_time).time_of_day = 50 * 24_000 + 1000;
+    let mut age = 100;
+    let restored = run_day_after_trading(&world, &body, &mut age);
+    server.shutdown().await;
+    assert!(restored.is_some());
+    Ok(())
+}
