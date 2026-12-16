@@ -324,7 +324,7 @@ pub struct VillagerEntity {
     pub food_level: AtomicI32,
     pub xp: AtomicI32,
     pub last_restock_time: AtomicI64,
-    pub last_restock_check_day: AtomicI64,
+    pub last_restock_check_day_time: AtomicI64,
     pub restocks_today: AtomicI32,
     pub last_gossip_decay_time: AtomicI64,
     pub last_gossip_share_time: AtomicI64,
@@ -399,7 +399,7 @@ impl VillagerEntity {
             food_level: AtomicI32::new(0),
             xp: AtomicI32::new(0),
             last_restock_time: AtomicI64::new(0),
-            last_restock_check_day: AtomicI64::new(0),
+            last_restock_check_day_time: AtomicI64::new(0),
             restocks_today: AtomicI32::new(0),
             last_gossip_decay_time: AtomicI64::new(0),
             last_gossip_share_time: AtomicI64::new(0),
@@ -942,11 +942,21 @@ impl VillagerEntity {
         }
     }
 
-    pub fn should_restock(&self, game_time: i64, day: i64) -> bool {
-        let half_day_passed_time = self.last_restock_time.load(Ordering::Relaxed) + 12_000;
-        let mut is_new_day = game_time > half_day_passed_time;
-        let last_check_day = self.last_restock_check_day.swap(day, Ordering::Relaxed);
-        is_new_day |= last_check_day > 0 && day > last_check_day;
+    /// Vanilla `Villager.shouldRestock`. `day_time` is the absolute time of day, which jumps
+    /// forward when the night is skipped.
+    pub fn should_restock(&self, game_time: i64, day_time: i64) -> bool {
+        let last_restock_time = self.last_restock_time.load(Ordering::Relaxed);
+        let mut is_new_day = game_time > last_restock_time + 12_000;
+        // A restock time ahead of the game time was saved under an older game time (Pumpkin used
+        // to restart it at 0 on every launch); waiting for the clock to catch up would lock the
+        // trades for as long as the previous run lasted.
+        is_new_day |= last_restock_time > game_time;
+        let last_check_day_time = self
+            .last_restock_check_day_time
+            .swap(day_time, Ordering::Relaxed);
+        if last_check_day_time > 0 {
+            is_new_day |= day_time / 24_000 > last_check_day_time / 24_000;
+        }
         if is_new_day {
             self.last_restock_time.store(game_time, Ordering::Relaxed);
             self.reset_number_of_restocks();

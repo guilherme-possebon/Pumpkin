@@ -275,6 +275,9 @@ fn level_data_from_nbt(data: &NbtCompound, seed: i64) -> LevelData {
     if let Some(last_played) = data.get_long("LastPlayed") {
         level_data.last_played = last_played;
     }
+    if let Some(time) = data.get_long("Time") {
+        level_data.time = time;
+    }
     if let Some(level_name) = data.get_string("LevelName") {
         level_data.level_name = level_name.to_string();
     }
@@ -335,6 +338,7 @@ fn level_data_to_nbt(info: &LevelData, data: &mut NbtCompound) {
     data.put_bool("DifficultyLocked", info.difficulty_locked);
     data.put_long("LastPlayed", info.last_played);
     data.put_string("LevelName", info.level_name.clone());
+    data.put_long("Time", info.time);
 
     // 26.2 spawn
     let mut spawn_comp = NbtCompound::new();
@@ -1002,6 +1006,7 @@ mod test {
         original.border_size = 2048.0;
         original.border_center_x = 8.0;
         original.day_time = 12_345;
+        original.time = 987_654;
         original.map_id = 3;
         original
             .enabled_features
@@ -1032,6 +1037,7 @@ mod test {
         assert_eq!(data.get_double("BorderSize"), Some(2048.0));
         assert_eq!(data.get_double("BorderCenterX"), Some(8.0));
         assert_eq!(data.get_int("map_id"), Some(3));
+        assert_eq!(data.get_long("Time"), Some(987_654));
         assert!(data.get_long("LastPlayed").is_some_and(|played| played > 0));
 
         let version = data.get_compound("Version").unwrap();
@@ -1140,6 +1146,7 @@ mod test {
                 series: "main".to_string(),
             },
             map_id: 0,
+            time: 0,
         },
     });
 
