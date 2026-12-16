@@ -651,6 +651,7 @@ fn toolsmith_at_work(world: &Arc<World>) -> Arc<VillagerEntity> {
         1,
     ));
     body.add_trades(VillagerProfession::Toolsmith, 1);
+    body.xp.store(5, Relaxed);
     body.get_mob_entity().refresh_brain(body.as_ref());
     body.get_mob_entity().with_brain(body.as_ref(), |brain| {
         brain.set(types::JOB_SITE, GlobalPos::new(&Dimension::OVERWORLD, pos));
@@ -711,5 +712,44 @@ async fn villager_restocks_after_the_game_time_went_back() -> TestResult {
     let restored = run_day_after_trading(&world, &body, &mut age);
     server.shutdown().await;
     assert!(restored.is_some());
+    Ok(())
+}
+
+fn reload(world: &Arc<World>, body: &Arc<VillagerEntity>) -> Arc<VillagerEntity> {
+    let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+    body.write_nbt(&mut nbt);
+    body.get_entity().remove();
+    let pos = body.get_entity().pos.load();
+    let fresh = VillagerEntity::new(Entity::new(world.clone(), pos, &EntityType::VILLAGER));
+    fresh.read_nbt_non_mut(&nbt);
+    fresh.get_entity().on_ground.store(true, Relaxed);
+    world.add_entity_silent(fresh.clone());
+    fresh
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn villager_keeps_its_workstation_when_its_chunk_reloads() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let mut body = toolsmith_at_work(&world);
+    let mut age = 100;
+    let mut restored = Vec::new();
+    for day in 1..4 {
+        lock(&world.level_time).time_of_day = day * 24_000 + 1000;
+        // The player walks away overnight: the chunk saves the villager and loads it back.
+        body = reload(&world, &body);
+        restored.push(run_day_after_trading(&world, &body, &mut age));
+    }
+    let job_site = read_brain(&body, |brain| brain.get(types::JOB_SITE).copied()).flatten();
+    server.shutdown().await;
+    assert_eq!(
+        job_site,
+        Some(GlobalPos::new(
+            &Dimension::OVERWORLD,
+            BlockPos::new(8, 64, 8)
+        ))
+    );
+    assert!(restored.iter().all(Option::is_some), "{restored:?}");
     Ok(())
 }

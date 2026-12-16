@@ -864,11 +864,23 @@ impl MobEntity {
     }
 
     pub fn tick_brain(&self, mob: &dyn Mob) {
+        // A refresh asked for outside a brain tick (loading from NBT, growing up) must happen
+        // before the stale brain runs: vanilla refreshes such a brain at once. A villager loaded
+        // with its profession still unset would otherwise validate its job site against no
+        // profession, forget the workstation, and never restock again.
+        // An interrupted refresh asks again; that retry waits for the next tick, as before.
+        let retry = self.brain_refresh_requested.swap(false, Ordering::AcqRel) && {
+            self.refresh_brain(mob);
+            self.brain_refresh_requested.swap(false, Ordering::AcqRel)
+        };
         let world = self.living_entity.entity.world.load_full();
         if self.run_brain_callbacks(mob, &world, Brain::begin_tick) == BrainCallbackResult::Complete
             && self.brain_refresh_requested.swap(false, Ordering::AcqRel)
         {
             self.refresh_brain(mob);
+        }
+        if retry {
+            self.request_refresh_brain();
         }
     }
 
